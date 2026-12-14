@@ -1,16 +1,13 @@
 from datetime import datetime, date
 import argparse
-import requests
 from sqlalchemy.orm import Session
 from wcwidth import wcswidth
 
 from app.db import engine, Base
 from app.models import VPS
-from app.utils import calculate_remaining
+from app.utils import calculate_remaining, fetch_cny_rate
 
 Base.metadata.create_all(bind=engine)
-
-RATE_API = "https://open.er-api.com/v6/latest/"
 
 CYCLE_CHOICES = {
     "1": ("Monthly", 30),
@@ -21,13 +18,7 @@ CYCLE_CHOICES = {
 
 def fetch_rate(currency: str) -> float:
     """Fetch exchange rate for currency to CNY."""
-    try:
-        resp = requests.get(f"{RATE_API}{currency}", timeout=10)
-        resp.raise_for_status()
-        data = resp.json()
-        return float(data.get("rates", {}).get("CNY", 1.0))
-    except Exception:
-        return 1.0
+    return fetch_cny_rate(currency) or 1.0
 
 def prompt_date(prompt: str, default: date | None = None) -> date:
     while True:
