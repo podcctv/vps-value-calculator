@@ -16,6 +16,9 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "images"
 
 env = Environment(loader=FileSystemLoader(TEMPLATE_DIR))
 TWEMOJI_BASE = "https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/svg"
+RATE_API = "https://open.er-api.com/v6/latest/"
+# Same response shape ({"rates": {...}}); only used when RATE_API fails.
+FALLBACK_RATE_API = "https://allratestoday.com/api/compat/exchangerate-api/v6/latest/"
 
 
 @lru_cache()
@@ -49,6 +52,19 @@ def add_months(dt: date, months: int) -> date:
     return date(year, month, day)
 
 
+def fetch_cny_rate(currency: str) -> Optional[float]:
+    """Return the CNY value of 1 ``currency``, or None if no source answers."""
+    for api in (RATE_API, FALLBACK_RATE_API):
+        try:
+            resp = requests.get(f"{api}{currency}", timeout=10)
+            rate = resp.json().get("rates", {}).get("CNY")
+            if rate:
+                return float(rate)
+        except Exception:
+            pass
+    return None
+
+
 def calculate_remaining(vps):
     today = date.today()
     if not vps.purchase_date or not vps.renewal_days:
@@ -77,14 +93,7 @@ def calculate_remaining(vps):
     total_days = max((end - start).days, 1)
     rate = vps.exchange_rate or 1.0
     if getattr(vps, "exchange_rate_source", "") == "system":
-        try:
-            resp = requests.get(
-                f"https://open.er-api.com/v6/latest/{vps.currency}", timeout=10
-            )
-            data = resp.json()
-            rate = data.get("rates", {}).get("CNY", rate)
-        except Exception:
-            pass
+        rate = fetch_cny_rate(vps.currency) or rate
     remaining_value = vps.renewal_price * rate * remaining_days / total_days
     total_value = vps.renewal_price * rate
     sale_percent = getattr(vps, "sale_percent", 0.0) or 0.0
@@ -93,14 +102,7 @@ def calculate_remaining(vps):
     push_currency = getattr(vps, "push_fee_currency", "CNY") or "CNY"
     push_rate = 1.0
     if push_currency != "CNY":
-        try:
-            resp = requests.get(
-                f"https://open.er-api.com/v6/latest/{push_currency}", timeout=10
-            )
-            data = resp.json()
-            push_rate = data.get("rates", {}).get("CNY", push_rate)
-        except Exception:
-            pass
+        push_rate = fetch_cny_rate(push_currency) or push_rate
     push_fee_cny = push_fee * push_rate
     final_price = (remaining_value + push_fee_cny) * (1 + sale_percent / 100) + sale_fixed
     return {
